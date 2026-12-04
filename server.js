@@ -13,11 +13,17 @@ app.get('/health', (req, res) => {
   res.status(200).json({ ok: true });
 });
 
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/calls', require('./routes/calls'));
-app.use('/api/consent', require('./routes/consent'));
-app.use('/api/turns', require('./routes/turns'));
-app.use('/api/notes', require('./routes/notes'));
+const authModule = require('./routes/auth');
+const callsModule = require('./routes/calls');
+const consentModule = require('./routes/consent');
+const turnsModule = require('./routes/turns');
+const notesModule = require('./routes/notes');
+
+app.use('/api/auth', authModule.router || authModule);
+app.use('/api/calls', callsModule.router || callsModule);
+app.use('/api/consent', consentModule.router || consentModule);
+app.use('/api/turns', turnsModule.router || turnsModule);
+app.use('/api/notes', notesModule.router || notesModule);
 
 app.get('/', (req, res) => res.sendFile('index.html', { root: 'public' }));
 app.get('/doctor', (req, res) => res.sendFile('doctor.html', { root: 'public' }));

@@ -81,4 +81,6 @@ router.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-module.exports = { router, getSession };
+module.exports = router;
+module.exports.router = router;
+module.exports.getSession = getSession;
