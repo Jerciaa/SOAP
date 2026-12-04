@@ -141,12 +141,13 @@
           <button id="declineCallBtn" type="button" class="danger" disabled>Decline Call</button>
           <button id="cutCallBtn" type="button" class="danger" disabled>Cut Call</button>
         </div>
-        <audio id="remoteAudio" autoplay controls></audio>
+        <audio id="remoteAudio" autoplay controls playsinline></audio>
 
         <div id="inCallAmenities" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
           <div class="row">
             <span id="consentBadge" class="pill">Consent: pending</span>
             <span id="analysisBadge" class="pill">Analysis: off</span>
+            <span id="rtcBadge" class="pill">Audio: idle</span>
           </div>
           <div class="row">
             <button id="grantConsentBtn" type="button" class="success">Consent</button>
@@ -214,11 +215,20 @@
     const sessionId = sessionStorage.getItem(SESSION_KEY) || '';
     if (!sessionId) window.location.href = '/';
 
+    const RTC_CONFIG = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+      ],
+    };
+
     let currentUser = null;
     let visits = [];
     let activeVisit = null;
     let ws = null;
     let pc = null;
+    let peerId = null;
+    let pendingIceCandidates = [];
     let localStream = null;
     let mediaRecorder = null;
     let recordedChunks = [];
@@ -229,6 +239,92 @@
       const h = { 'x-session-id': sessionId };
       if (isJson) h['Content-Type'] = 'application/json';
       return h;
+    }
+
+    function playRemoteAudio() {
+      const audioEl = $('remoteAudio');
+      if (audioEl && audioEl.srcObject) {
+        audioEl.play().catch(() => {});
+      }
+    }
+
+    function setRtcBadge(text) {
+      $('rtcBadge').textContent = `Audio: ${text}`;
+    }
+
+    async function ensurePeerConnection(targetPeerId) {
+      if (targetPeerId) peerId = String(targetPeerId);
+      if (!localStream) {
+        localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+      }
+      if (pc) return pc;
+
+      pc = new RTCPeerConnection(RTC_CONFIG);
+      localStream.getTracks().forEach((track) => {
+        pc.addTrack(track, localStream);
+      });
+
+      pc.ontrack = (e) => {
+        const audioEl = $('remoteAudio');
+        if (e.streams && e.streams[0]) {
+          audioEl.srcObject = e.streams[0];
+        } else {
+          const inbound = audioEl.srcObject instanceof MediaStream ? audioEl.srcObject : new MediaStream();
+          inbound.addTrack(e.track);
+          audioEl.srcObject = inbound;
+        }
+        playRemoteAudio();
+      };
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate && peerId && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({
+            type: 'webrtc-ice',
+            targetUserId: peerId,
+            candidate: e.candidate,
+          }));
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        setRtcBadge(pc.connectionState);
+        if (pc.connectionState === 'connected') {
+          playRemoteAudio();
+        }
+      };
+
+      return pc;
+    }
+
+    async function flushPendingIce() {
+      if (!pc || !pc.remoteDescription) return;
+      while (pendingIceCandidates.length > 0) {
+        const cand = pendingIceCandidates.shift();
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(cand));
+        } catch {}
+      }
+    }
+
+    function cleanupMedia() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      if (localStream) localStream.getTracks().forEach((t) => t.stop());
+      if (pc) {
+        pc.ontrack = null;
+        pc.onicecandidate = null;
+        pc.onconnectionstatechange = null;
+        pc.close();
+      }
+      mediaRecorder = null;
+      localStream = null;
+      pc = null;
+      peerId = null;
+      pendingIceCandidates = [];
+      $('remoteAudio').srcObject = null;
+      setRtcBadge('idle');
     }
 
     function extractNextAppointment(note) {
@@ -294,57 +390,41 @@
         const msg = JSON.parse(ev.data);
         if (msg.type === 'sync') {
           await refreshState();
-        } else if (msg.type === 'webrtc-offer' && pc) {
-          await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
+        } else if (msg.type === 'webrtc-offer') {
+          const conn = await ensurePeerConnection(msg.fromUserId);
+          await conn.setRemoteDescription(new RTCSessionDescription(msg.offer));
+          await flushPendingIce();
+          const answer = await conn.createAnswer();
+          await conn.setLocalDescription(answer);
           ws.send(JSON.stringify({ type: 'webrtc-answer', targetUserId: msg.fromUserId, answer }));
         } else if (msg.type === 'webrtc-answer' && pc) {
           await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
-        } else if (msg.type === 'webrtc-ice' && pc && msg.candidate) {
-          await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+          await flushPendingIce();
+        } else if (msg.type === 'webrtc-ice' && msg.candidate) {
+          if (pc && pc.remoteDescription) {
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+            } catch {}
+          } else {
+            pendingIceCandidates.push(msg.candidate);
+          }
         }
       };
     }
 
     function notifyPeer(targetUserId) {
       if (ws && ws.readyState === WebSocket.OPEN && targetUserId) {
-        ws.send(JSON.stringify({ type: 'sync', targetUserId }));
+        ws.send(JSON.stringify({ type: 'sync', targetUserId: String(targetUserId) }));
       }
-    }
-
-    async function setupWebRTC(peerUserId, isCaller) {
-      if (pc || !peerUserId) return;
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
-      pc.ontrack = (e) => {
-        $('remoteAudio').srcObject = e.streams[0];
-      };
-      pc.onicecandidate = (e) => {
-        if (e.candidate && ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'webrtc-ice', targetUserId: peerUserId, candidate: e.candidate }));
-        }
-      };
-      if (isCaller) {
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        ws.send(JSON.stringify({ type: 'webrtc-offer', targetUserId: peerUserId, offer }));
-      }
-    }
-
-    function cleanupMedia() {
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-      if (localStream) localStream.getTracks().forEach((t) => t.stop());
-      if (pc) pc.close();
-      mediaRecorder = null;
-      localStream = null;
-      pc = null;
-      $('remoteAudio').srcObject = null;
     }
 
     async function respondCall(decision) {
       if (!activeVisit) return;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      if (decision === 'accept') {
+        $('remoteAudio').play().catch(() => {});
+        await ensurePeerConnection(docId);
+      }
       const res = await fetch(`/api/calls/${activeVisit._id}/respond`, {
         method: 'POST',
         headers: headers(true),
@@ -352,11 +432,8 @@
       });
       const data = await res.json();
       if (!res.ok) return alert(data.error || 'Response failed');
-      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
       notifyPeer(docId);
-      if (decision === 'accept') {
-        await setupWebRTC(docId, false);
-      } else {
+      if (decision !== 'accept') {
         cleanupMedia();
       }
       await refreshState();
@@ -364,7 +441,7 @@
 
     async function endCall() {
       if (!activeVisit) return;
-      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
       await fetch(`/api/calls/${activeVisit._id}/end`, { method: 'POST', headers: headers(false) });
       cleanupMedia();
       notifyPeer(docId);
@@ -373,7 +450,7 @@
 
     async function setConsent(action) {
       if (!activeVisit) return;
-      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
       const res = await fetch(`/api/consent/${activeVisit._id}`, {
         method: 'POST',
         headers: headers(true),
@@ -390,7 +467,7 @@
       const fallbackText = $('fallbackTextInput').value.trim();
       if (!fallbackText) return;
       const languageCode = $('langSelect').value;
-      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
       const res = await fetch(`/api/turns/${activeVisit._id}/turn`, {
         method: 'POST',
         headers: headers(true),
@@ -423,7 +500,7 @@
             headers: { 'x-session-id': sessionId },
             body: fd,
           });
-          const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+          const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
           notifyPeer(docId);
           await refreshState();
         };
@@ -493,6 +570,10 @@
       if (activeVisit) {
         $('consentBadge').textContent = `Consent: ${activeVisit.consentStatus}`;
         $('analysisBadge').textContent = `Analysis: ${activeVisit.noteAnalysisActive ? 'on' : 'off'}`;
+      }
+
+      if (!isRinging && !isActive && pc) {
+        cleanupMedia();
       }
 
       renderSubtitles(activeVisit);

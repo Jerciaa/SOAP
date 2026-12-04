@@ -1,95 +1,72 @@
-require('dotenv').config();
-const path = require('path');
 const http = require('http');
 const express = require('express');
-const cors = require('cors');
-const { WebSocketServer } = require('ws');
+const WebSocket = require('ws');
 const connectDB = require('./config/db');
-const { router: authRouter } = require('./routes/auth');
-const { router: callsRouter } = require('./routes/calls');
-const consentRouter = require('./routes/consent');
-const turnsRouter = require('./routes/turns');
-const notesRouter = require('./routes/notes');
 
 const app = express();
-app.use(cors());
+const PORT = process.env.PORT || 3000;
+
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static('public'));
 
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok' });
+app.get('/health', (req, res) => {
+  res.status(200).json({ ok: true });
 });
 
-app.get('/', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
-});
+app.use('/api/auth', require('./routes/auth'));
+app.use('/api/calls', require('./routes/calls'));
+app.use('/api/consent', require('./routes/consent'));
+app.use('/api/turns', require('./routes/turns'));
+app.use('/api/notes', require('./routes/notes'));
 
-app.get('/doctor', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'doctor.html'));
-});
-
-app.get('/patient', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'patient.html'));
-});
-
-app.get('/audit', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'audit.html'));
-});
-
-app.use('/api/auth', authRouter);
-app.use('/api/calls', callsRouter);
-app.use('/api/consent', consentRouter);
-app.use('/api/turns', turnsRouter);
-app.use('/api/notes', notesRouter);
+app.get('/', (req, res) => res.sendFile('index.html', { root: 'public' }));
+app.get('/doctor', (req, res) => res.sendFile('doctor.html', { root: 'public' }));
+app.get('/patient', (req, res) => res.sendFile('patient.html', { root: 'public' }));
+app.get('/audit', (req, res) => res.sendFile('audit.html', { root: 'public' }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+const wss = new WebSocket.Server({ server });
 const socketsByUser = new Map();
 
 wss.on('connection', (ws) => {
   let boundUserId = null;
 
   ws.on('message', (raw) => {
+    let msg;
     try {
-      const msg = JSON.parse(raw.toString());
-      if (msg.type === 'register' && msg.userId) {
-        boundUserId = String(msg.userId);
-        if (!socketsByUser.has(boundUserId)) {
-          socketsByUser.set(boundUserId, new Set());
-        }
-        socketsByUser.get(boundUserId).add(ws);
-        return;
-      }
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
 
-      if (msg.targetUserId) {
-        const targets = socketsByUser.get(String(msg.targetUserId));
-        if (targets) {
-          for (const client of targets) {
-            if (client.readyState === 1) {
-              client.send(JSON.stringify({ ...msg, fromUserId: boundUserId }));
-            }
-          }
-        }
+    if (msg.type === 'register' && msg.userId) {
+      boundUserId = String(msg.userId);
+      socketsByUser.set(boundUserId, ws);
+      return;
+    }
+
+    if (msg.targetUserId) {
+      const targetWs = socketsByUser.get(String(msg.targetUserId));
+      if (targetWs && targetWs.readyState === WebSocket.OPEN) {
+        targetWs.send(
+          JSON.stringify({
+            ...msg,
+            fromUserId: boundUserId || msg.fromUserId || null,
+          })
+        );
       }
-    } catch (_err) {}
+    }
   });
 
   ws.on('close', () => {
-    if (boundUserId && socketsByUser.has(boundUserId)) {
-      socketsByUser.get(boundUserId).delete(ws);
+    if (boundUserId && socketsByUser.get(boundUserId) === ws) {
+      socketsByUser.delete(boundUserId);
     }
   });
 });
 
-const PORT = process.env.PORT || 3000;
-
-connectDB()
-  .then(() => {
-    server.listen(PORT, () => {
-      console.log(`Server running on http://localhost:${PORT}`);
-    });
-  })
-  .catch((err) => {
-    console.error('Failed to connect to MongoDB:', err.message);
-    process.exit(1);
+connectDB().then(() => {
+  server.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
   });
+});
