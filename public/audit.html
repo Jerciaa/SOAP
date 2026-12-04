@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SoapCall — Audit Room</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #ffffff;
+      --text: #14181f;
+      --muted: #5c6675;
+      --border: #e2e6ec;
+      --accent: #1f5eff;
+      --accent-soft: #eef3ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+    .nav-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, a.btn {
+      display: inline-block;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .metric-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      background: #fafbfd;
+    }
+    .metric-val { font-size: 18px; font-weight: 600; }
+    .metric-lbl { font-size: 12px; color: var(--muted); }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    input {
+      flex: 1;
+      min-width: 180px;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      background: #fff;
+      color: var(--text);
+    }
+    .list-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fafbfd;
+      max-height: 280px;
+      overflow-y: auto;
+      font-size: 13px;
+    }
+    .item {
+      padding: 7px 0;
+      border-bottom: 1px solid #eef1f5;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .item:last-child { border-bottom: none; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .muted { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Audit Room</h1>
+        <div id="auditHeaderSub" class="muted">Metrics, call history &amp; audit logs</div>
+      </div>
+      <div class="nav-row">
+        <a class="btn" href="/doctor.html">Doctor Portal</a>
+        <button id="logoutBtn" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <section class="card">
+      <h2>Team Metrics</h2>
+      <div id="metricsGrid" class="metrics-grid"></div>
+    </section>
+
+    <section class="card">
+      <h2>Call History</h2>
+      <div id="callHistoryBox" class="list-box"></div>
+    </section>
+
+    <section class="card">
+      <h2>Audit Log Search</h2>
+      <div class="row">
+        <input id="actionFilterInput" placeholder="Filter by action (e.g. consent_granted, note_approved)" />
+        <input id="visitFilterInput" placeholder="Filter by Visit ID (optional)" />
+        <button id="searchBtn" type="button" class="primary">Search</button>
+      </div>
+      <div id="auditLogsBox" class="list-box"></div>
+    </section>
+  </div>
+
+  <script>
+    const SESSION_KEY = 'soapcall_session_id';
+    const sessionId = sessionStorage.getItem(SESSION_KEY) || '';
+    if (!sessionId) window.location.href = '/';
+
+    const $ = (id) => document.getElementById(id);
+
+    function headers(isJson = false) {
+      const h = { 'x-session-id': sessionId };
+      if (isJson) h['Content-Type'] = 'application/json';
+      return h;
+    }
+
+    async function loadMetrics() {
+      const res = await fetch('/api/notes/team/metrics', { headers: headers(false) });
+      if (!res.ok) return;
+      const m = await res.json();
+      $('metricsGrid').innerHTML = `
+        <div class="metric-box"><div class="metric-val">${m.totalNotes}</div><div class="metric-lbl">Total Notes</div></div>
+        <div class="metric-box"><div class="metric-val">${m.acceptanceRate}%</div><div class="metric-lbl">Acceptance Rate</div></div>
+        <div class="metric-box"><div class="metric-val">${m.editRate}%</div><div class="metric-lbl">Edit Rate</div></div>
+        <div class="metric-box"><div class="metric-val">${m.rejectionRate}%</div><div class="metric-lbl">Rejection Rate</div></div>
+        <div class="metric-box"><div class="metric-val">${m.avgLatencyMs} ms</div><div class="metric-lbl">Avg Latency</div></div>
+        <div class="metric-box"><div class="metric-val">₹${m.avgCostPerNoteInr}</div><div class="metric-lbl">Avg Cost / Note</div></div>
+      `;
+    }
+
+    async function loadCallHistory() {
+      const res = await fetch('/api/calls/history', { headers: headers(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const visits = data.visits || [];
+      $('callHistoryBox').innerHTML = visits
+        .map(
+          (v) => `<div class="item">
+            <div>
+              <strong>${v.patientId?.name || 'Patient'}</strong> with <strong>${v.doctorId?.name || 'Doctor'}</strong>
+              <div class="muted">${v.visitType} • Visit ID: ${v._id}</div>
+            </div>
+            <span class="pill">${v.callStatus}</span>
+          </div>`
+        )
+        .join('') || '<div class="muted">No calls recorded yet.</div>';
+    }
+
+    async function searchLogs() {
+      const params = new URLSearchParams();
+      const action = $('actionFilterInput').value.trim();
+      const visitId = $('visitFilterInput').value.trim();
+      if (action) params.set('action', action);
+      if (visitId) params.set('visitId', visitId);
+      const qs = params.toString() ? `?${params.toString()}` : '';
+
+      const res = await fetch(`/api/notes/audit/search${qs}`, { headers: headers(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const logs = data.logs || [];
+      $('auditLogsBox').innerHTML = logs
+        .map(
+          (l) => `<div class="item">
+            <div>
+              <strong>${l.action}</strong> (${l.actorRole}) — ${l.details}
+              <div class="muted">Visit: ${l.visitId || 'N/A'}</div>
+            </div>
+            <span class="pill">${new Date(l.createdAt).toLocaleString()}</span>
+          </div>`
+        )
+        .join('') || '<div class="muted">No audit logs match.</div>';
+    }
+
+    async function logout() {
+      await fetch('/api/auth/logout', { method: 'POST', headers: headers(false) });
+      sessionStorage.removeItem(SESSION_KEY);
+      window.location.href = '/';
+    }
+
+    async function init() {
+      const meRes = await fetch('/api/auth/me', { headers: headers(false) });
+      if (!meRes.ok) {
+        window.location.href = '/';
+        return;
+      }
+      const meData = await meRes.json();
+      $('auditHeaderSub').textContent = `${meData.user.name} (${meData.user.role}) • Metrics, call history & audit logs`;
+      await loadMetrics();
+      await loadCallHistory();
+      await searchLogs();
+    }
+
+    $('searchBtn').addEventListener('click', searchLogs);
+    $('logoutBtn').addEventListener('click', logout);
+
+    init();
+  </script>
+</body>
+</html>

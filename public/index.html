@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SoapCall — Login</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #ffffff;
+      --text: #14181f;
+      --muted: #5c6675;
+      --border: #e2e6ec;
+      --accent: #1f5eff;
+      --accent-soft: #eef3ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; font-weight: 600; }
+    .subtitle { margin: 0 0 20px; font-size: 13px; color: var(--muted); }
+    .role-toggle {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.active, button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .field { margin-bottom: 16px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      background: #fff;
+      color: var(--text);
+    }
+    .actions { display: flex; gap: 10px; }
+    .actions button.primary { flex: 1; }
+    .status {
+      margin-top: 12px;
+      font-size: 12px;
+      color: var(--muted);
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <div class="login-card">
+    <h1>SoapCall Portal</h1>
+    <p class="subtitle">Sign in to open the Doctor Consultation Room or Patient Portal</p>
+
+    <div class="role-toggle">
+      <button id="roleDoctorBtn" type="button" class="active">Doctor Portal</button>
+      <button id="rolePatientBtn" type="button">Patient Portal</button>
+    </div>
+
+    <div class="field">
+      <label for="accountSelect">Select Account</label>
+      <select id="accountSelect"></select>
+    </div>
+
+    <div class="actions">
+      <button id="loginSubmitBtn" type="button" class="primary">Continue</button>
+    </div>
+
+    <div id="statusMsg" class="status"></div>
+  </div>
+
+  <script>
+    const SESSION_KEY = 'soapcall_session_id';
+    let selectedRole = 'doctor';
+
+    const $ = (id) => document.getElementById(id);
+
+    function setRole(role) {
+      selectedRole = role;
+      $('roleDoctorBtn').classList.toggle('active', role === 'doctor');
+      $('rolePatientBtn').classList.toggle('active', role === 'patient');
+      loadAccounts();
+    }
+
+    async function loadAccounts() {
+      $('statusMsg').textContent = 'Loading accounts...';
+      const res = await fetch(`/api/auth/accounts?role=${selectedRole}`);
+      const data = await res.json();
+      const accounts = data.accounts || [];
+      $('accountSelect').innerHTML = accounts
+        .map((a) => `<option value="${a._id}">${a.name} (${a.preferredLanguage})</option>`)
+        .join('');
+      $('statusMsg').textContent = accounts.length ? '' : 'No accounts found for this role';
+    }
+
+    async function handleLogin() {
+      const userId = $('accountSelect').value;
+      if (!userId) return;
+      $('loginSubmitBtn').disabled = true;
+      $('statusMsg').textContent = 'Signing in...';
+
+      try {
+        const existingSessionId = sessionStorage.getItem(SESSION_KEY) || undefined;
+        const headers = { 'Content-Type': 'application/json' };
+        if (existingSessionId) headers['x-session-id'] = existingSessionId;
+
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ userId, existingSessionId }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          $('statusMsg').textContent = data.error || 'Login failed';
+          $('loginSubmitBtn').disabled = false;
+          return;
+        }
+
+        sessionStorage.setItem(SESSION_KEY, data.sessionId);
+        if (selectedRole === 'doctor') {
+          window.location.href = '/doctor.html';
+        } else {
+          window.location.href = '/patient.html';
+        }
+      } catch (err) {
+        $('statusMsg').textContent = err.message || 'Network error';
+        $('loginSubmitBtn').disabled = false;
+      }
+    }
+
+    $('roleDoctorBtn').addEventListener('click', () => setRole('doctor'));
+    $('rolePatientBtn').addEventListener('click', () => setRole('patient'));
+    $('loginSubmitBtn').addEventListener('click', handleLogin);
+
+    loadAccounts();
+  </script>
+</body>
+</html>

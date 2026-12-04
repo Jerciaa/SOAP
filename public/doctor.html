@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SoapCall — Doctor Portal</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #ffffff;
+      --text: #14181f;
+      --muted: #5c6675;
+      --border: #e2e6ec;
+      --accent: #1f5eff;
+      --accent-soft: #eef3ff;
+      --danger: #c62828;
+      --success: #1b6e3b;
+      --success-soft: #e9f8ef;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+    .nav-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button, a.btn {
+      display: inline-block;
+      text-decoration: none;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.danger { background: #fff5f5; color: var(--danger); border-color: #f3c2c2; }
+    button.success { background: #eefaf2; color: var(--success); border-color: #b7e4c7; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .field { margin-bottom: 10px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    select, input, textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    textarea { min-height: 66px; resize: vertical; }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .pill.approved {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+    .summary-box, .sub-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fafbfd;
+      font-size: 13px;
+    }
+    .sub-box { max-height: 190px; overflow-y: auto; }
+    .sub-line { padding: 6px 0; border-bottom: 1px solid #eef1f5; }
+    .sub-line:last-child { border-bottom: none; }
+    .history-item {
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .history-item:hover { border-color: var(--accent); }
+    .muted { color: var(--muted); font-size: 13px; }
+    .hidden { display: none; }
+    audio { width: 100%; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Doctor Portal</h1>
+        <div id="docHeaderSub" class="muted">Loading session...</div>
+      </div>
+      <div class="nav-row">
+        <a class="btn" href="/audit.html">Audit Room</a>
+        <button id="logoutBtn" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Patient Selection &amp; Prior Summary</h2>
+        <div class="field">
+          <label for="patientSelect">Choose Patient</label>
+          <select id="patientSelect"></select>
+        </div>
+        <div class="field">
+          <label for="visitTypeSelect">Visit Type</label>
+          <select id="visitTypeSelect">
+            <option value="primary_care_followup">Primary Care Follow-up</option>
+            <option value="mental_health_checkin">Mental Health Check-in</option>
+          </select>
+        </div>
+        <h3>Prior Session / Medical Record Summary</h3>
+        <div id="priorPatientSummary" class="summary-box">Select a patient to view prior summary.</div>
+      </section>
+
+      <section class="card">
+        <h2>Call History (Made Calls)</h2>
+        <div id="madeCallsList"><div class="muted">No calls made yet.</div></div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top: 16px;">
+      <div class="row" style="justify-content: space-between;">
+        <h2 style="margin: 0;">Consultation Room</h2>
+        <span id="roomStatusBadge" class="pill">Idle</span>
+      </div>
+
+      <div class="row">
+        <button id="callBtn" type="button" class="primary">Call Patient</button>
+        <button id="cutCallBtn" type="button" class="danger" disabled>Cut Call</button>
+        <span id="callInfoText" class="muted">No active call</span>
+      </div>
+
+      <audio id="remoteAudio" autoplay controls></audio>
+
+      <div id="inCallControls" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
+        <div class="row">
+          <span id="consentBadge" class="pill">Consent: pending</span>
+          <span id="analysisBadge" class="pill">Analysis: off</span>
+        </div>
+        <div class="row">
+          <button id="grantConsentBtn" type="button" class="success">Consent</button>
+          <button id="revokeConsentBtn" type="button" class="danger">Revoke Consent</button>
+          <button id="reconsentBtn" type="button" class="primary">Re-Consent</button>
+        </div>
+
+        <div class="field">
+          <label for="langSelect">Language / Code-Switch Mode</label>
+          <select id="langSelect">
+            <option value="unknown">Auto / Multi-Language Code-Mix (Tanglish, Tamil+Hindi, Hinglish, etc.)</option>
+            <option value="ta-IN">Tamil / Tanglish (ta-IN)</option>
+            <option value="hi-IN">Hindi / Hinglish (hi-IN)</option>
+            <option value="en-IN">English (en-IN)</option>
+            <option value="te-IN">Telugu (te-IN)</option>
+            <option value="kn-IN">Kannada (kn-IN)</option>
+            <option value="ml-IN">Malayalam (ml-IN)</option>
+            <option value="bn-IN">Bengali (bn-IN)</option>
+            <option value="mr-IN">Marathi (mr-IN)</option>
+            <option value="gu-IN">Gujarati (gu-IN)</option>
+            <option value="pa-IN">Punjabi (pa-IN)</option>
+            <option value="od-IN">Odia (od-IN)</option>
+          </select>
+        </div>
+
+        <div class="row">
+          <button id="micBtn" type="button">Send Voice Turn</button>
+          <button id="stopMicBtn" type="button" disabled>Stop Mic</button>
+        </div>
+
+        <div class="field">
+          <label for="fallbackTextInput">Fallback Speech / Transcript Turn</label>
+          <input id="fallbackTextInput" placeholder="Speak or type turn in English, Tanglish, Tamil+Hindi, Hinglish..." />
+        </div>
+        <button id="sendTurnBtn" type="button">Send Turn</button>
+      </div>
+
+      <div id="postSessionBlock" style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border);">
+        <h2>Session Summary (Immediately After Session)</h2>
+        <div id="immediateSessionSummary" class="summary-box">Session summary appears immediately once a consultation ends.</div>
+      </div>
+
+      <div class="grid" style="margin-top: 14px;">
+        <div>
+          <h2>Subtitles (Patient Speech in Patient's Language)</h2>
+          <div id="subtitlesBox" class="sub-box"><div class="muted">No subtitles yet</div></div>
+        </div>
+
+        <div>
+          <div class="row" style="justify-content: space-between;">
+            <h2 style="margin: 0;">SOAP Note &amp; Approval</h2>
+            <span id="noteApprovalPill" class="pill">Draft</span>
+          </div>
+          <div class="field">
+            <label for="soapS">Subjective</label>
+            <textarea id="soapS"></textarea>
+          </div>
+          <div class="field">
+            <label for="soapO">Objective</label>
+            <textarea id="soapO"></textarea>
+          </div>
+          <div class="field">
+            <label for="soapA">Assessment</label>
+            <textarea id="soapA"></textarea>
+          </div>
+          <div class="field">
+            <label for="soapP">Plan</label>
+            <textarea id="soapP"></textarea>
+          </div>
+          <div id="draftActionsRow">
+            <div class="field">
+              <label for="rejectReasonInput">Rejection Reason</label>
+              <input id="rejectReasonInput" placeholder="Optional reason if rejecting..." />
+            </div>
+            <div class="row">
+              <button id="saveEditBtn" type="button">Save Edits</button>
+              <button id="rejectBtn" type="button" class="danger">Reject</button>
+              <button id="approveBtn" type="button" class="success">Approve Note</button>
+            </div>
+          </div>
+          <div id="approvedBadgeBar" class="hidden">
+            <span class="pill approved">Approved</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const SESSION_KEY = 'soapcall_session_id';
+    const sessionId = sessionStorage.getItem(SESSION_KEY) || '';
+    if (!sessionId) window.location.href = '/';
+
+    let currentUser = null;
+    let patients = [];
+    let visits = [];
+    let selectedVisitId = null;
+    let activeVisit = null;
+    let currentNote = null;
+    let ws = null;
+    let pc = null;
+    let localStream = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+
+    const $ = (id) => document.getElementById(id);
+
+    function headers(isJson = true) {
+      const h = { 'x-session-id': sessionId };
+      if (isJson) h['Content-Type'] = 'application/json';
+      return h;
+    }
+
+    function renderPriorPatientSummary(patientId) {
+      const p = patients.find((x) => String(x._id) === String(patientId));
+      const patientVisits = visits.filter((v) => String(v.patientId?._id || v.patientId) === String(patientId));
+      const latestCompleted = patientVisits.find((v) => v.callStatus === 'ended');
+
+      if (!p) {
+        $('priorPatientSummary').textContent = 'No patient selected.';
+        return;
+      }
+
+      const recordNote = p.medicalSummary || p.historySummary || p.notes || '';
+      const lastSessionText = latestCompleted?.summary || latestCompleted?.postCallSummary || '';
+      const parts = [];
+      parts.push(`<strong>${p.name}</strong> (${p.preferredLanguage})`);
+      if (recordNote) parts.push(`Medical Record: ${recordNote}`);
+      if (lastSessionText) parts.push(`Last Session: ${lastSessionText}`);
+      if (!recordNote && !lastSessionText) {
+        parts.push('No prior consultation summary or medical record notes on file yet.');
+      }
+      $('priorPatientSummary').innerHTML = parts.join('<br/>');
+    }
+
+    function renderSubtitles(visit) {
+      const turns = visit?.subtitles || [];
+      const docViewTurns = turns.filter((t) => t.speakerRole === 'patient');
+      if (!docViewTurns.length) {
+        $('subtitlesBox').innerHTML = '<div class="muted">No subtitles yet</div>';
+        return;
+      }
+      $('subtitlesBox').innerHTML = docViewTurns
+        .map((t) => `<div class="sub-line"><strong>Patient (${t.subtitleLanguage}):</strong> ${t.subtitleText}</div>`)
+        .join('');
+    }
+
+    function renderNoteAndSummary(visit, note) {
+      if (!visit) {
+        $('immediateSessionSummary').textContent = 'Session summary appears immediately once a consultation ends.';
+        $('soapS').value = '';
+        $('soapO').value = '';
+        $('soapA').value = '';
+        $('soapP').value = '';
+        $('noteApprovalPill').textContent = 'Draft';
+        $('noteApprovalPill').className = 'pill';
+        $('draftActionsRow').classList.remove('hidden');
+        $('approvedBadgeBar').classList.add('hidden');
+        return;
+      }
+
+      const summaryText =
+        note?.patientSummary?.spokenSummary ||
+        visit.summary ||
+        visit.postCallSummary ||
+        (visit.callStatus === 'ended'
+          ? [note?.soapDraft?.subjective, note?.soapDraft?.assessment, note?.soapDraft?.plan].filter(Boolean).join(' • ') ||
+            'Consultation ended.'
+          : 'Session in progress; summary will appear immediately once ended.');
+
+      $('immediateSessionSummary').textContent = summaryText;
+
+      $('soapS').value = note?.finalNote?.subjective || note?.soapDraft?.subjective || '';
+      $('soapO').value = note?.finalNote?.objective || note?.soapDraft?.objective || '';
+      $('soapA').value = note?.finalNote?.assessment || note?.soapDraft?.assessment || '';
+      $('soapP').value = note?.finalNote?.plan || note?.soapDraft?.plan || '';
+
+      const isApproved = note?.status === 'approved';
+      if (isApproved) {
+        $('noteApprovalPill').textContent = 'Approved';
+        $('noteApprovalPill').className = 'pill approved';
+        $('draftActionsRow').classList.add('hidden');
+        $('approvedBadgeBar').classList.remove('hidden');
+      } else {
+        $('noteApprovalPill').textContent = note?.status ? note.status.toUpperCase() : 'Draft';
+        $('noteApprovalPill').className = 'pill';
+        $('draftActionsRow').classList.remove('hidden');
+        $('approvedBadgeBar').classList.add('hidden');
+      }
+    }
+
+    function renderMadeCalls() {
+      if (!visits.length) {
+        $('madeCallsList').innerHTML = '<div class="muted">No calls made yet.</div>';
+        return;
+      }
+      $('madeCallsList').innerHTML = visits
+        .map((v) => {
+          const pName = v.patientId?.name || 'Patient';
+          const status = v.callStatus || 'unknown';
+          return `<div class="history-item" data-visit-id="${v._id}">
+            <div>
+              <strong>${pName}</strong>
+              <div class="muted">${v.visitType}</div>
+            </div>
+            <span class="pill">${status}</span>
+          </div>`;
+        })
+        .join('');
+
+      document.querySelectorAll('#madeCallsList .history-item').forEach((el) => {
+        el.addEventListener('click', async () => {
+          selectedVisitId = el.getAttribute('data-visit-id');
+          await loadVisitDetails(selectedVisitId);
+        });
+      });
+    }
+
+    async function loadVisitDetails(visitId) {
+      if (!visitId) return;
+      const res = await fetch(`/api/calls/${visitId}`, { headers: headers(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      activeVisit = data.visit;
+      currentNote = data.note;
+
+      const inCall = activeVisit?.callStatus === 'active';
+      const ringing = activeVisit?.callStatus === 'ringing';
+      const busy = Boolean(inCall || ringing);
+
+      $('callBtn').disabled = busy;
+      $('cutCallBtn').disabled = !busy;
+      $('roomStatusBadge').textContent = activeVisit?.callStatus || 'Idle';
+      $('callInfoText').textContent = activeVisit
+        ? `Visit ${String(activeVisit._id).slice(-6)} (${activeVisit.callStatus})`
+        : 'No active call';
+      $('inCallControls').classList.toggle('hidden', !inCall);
+
+      if (activeVisit) {
+        $('consentBadge').textContent = `Consent: ${activeVisit.consentStatus}`;
+        $('analysisBadge').textContent = `Analysis: ${activeVisit.noteAnalysisActive ? 'on' : 'off'}`;
+      }
+
+      renderSubtitles(activeVisit);
+      renderNoteAndSummary(activeVisit, currentNote);
+    }
+
+    function connectSignaling() {
+      if (!currentUser || ws) return;
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      ws = new WebSocket(`${proto}://${location.host}`);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'register', userId: currentUser._id }));
+      };
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'sync') {
+          await refreshState();
+        } else if (msg.type === 'webrtc-offer' && pc) {
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          ws.send(JSON.stringify({ type: 'webrtc-answer', targetUserId: msg.fromUserId, answer }));
+        } else if (msg.type === 'webrtc-answer' && pc) {
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        } else if (msg.type === 'webrtc-ice' && pc && msg.candidate) {
+          await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+        }
+      };
+    }
+
+    function notifyPeer(targetUserId) {
+      if (ws && ws.readyState === WebSocket.OPEN && targetUserId) {
+        ws.send(JSON.stringify({ type: 'sync', targetUserId }));
+      }
+    }
+
+    async function setupWebRTC(peerUserId, isCaller) {
+      if (pc || !peerUserId) return;
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+      pc.ontrack = (e) => {
+        $('remoteAudio').srcObject = e.streams[0];
+      };
+      pc.onicecandidate = (e) => {
+        if (e.candidate && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'webrtc-ice', targetUserId: peerUserId, candidate: e.candidate }));
+        }
+      };
+      if (isCaller) {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({ type: 'webrtc-offer', targetUserId: peerUserId, offer }));
+      }
+    }
+
+    function cleanupMedia() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      if (localStream) localStream.getTracks().forEach((t) => t.stop());
+      if (pc) pc.close();
+      mediaRecorder = null;
+      localStream = null;
+      pc = null;
+      $('remoteAudio').srcObject = null;
+    }
+
+    async function startCall() {
+      const patientId = $('patientSelect').value;
+      const visitType = $('visitTypeSelect').value;
+      const res = await fetch('/api/calls/start', {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ patientId, visitType }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Could not start call');
+      selectedVisitId = data.visit._id;
+      notifyPeer(patientId);
+      await setupWebRTC(patientId, true);
+      await refreshState();
+    }
+
+    async function endCall() {
+      const targetId = selectedVisitId || activeVisit?._id;
+      if (!targetId) return;
+      const peerId = activeVisit?.patientId?._id || activeVisit?.patientId;
+      await fetch(`/api/calls/${targetId}/end`, { method: 'POST', headers: headers(false) });
+      cleanupMedia();
+      notifyPeer(peerId);
+      await refreshState();
+    }
+
+    async function setConsent(action) {
+      const targetId = selectedVisitId || activeVisit?._id;
+      if (!targetId) return;
+      const peerId = activeVisit?.patientId?._id || activeVisit?.patientId;
+      const res = await fetch(`/api/consent/${targetId}`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Consent update failed');
+      notifyPeer(peerId);
+      await loadVisitDetails(targetId);
+    }
+
+    async function sendTextTurn() {
+      const targetId = selectedVisitId || activeVisit?._id;
+      const fallbackText = $('fallbackTextInput').value.trim();
+      if (!targetId || !fallbackText) return;
+      const languageCode = $('langSelect').value;
+      const peerId = activeVisit?.patientId?._id || activeVisit?.patientId;
+      const res = await fetch(`/api/turns/${targetId}/turn`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ fallbackText, languageCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Turn failed');
+      $('fallbackTextInput').value = '';
+      notifyPeer(peerId);
+      await loadVisitDetails(targetId);
+    }
+
+    function startMic() {
+      const targetId = selectedVisitId || activeVisit?._id;
+      if (!targetId || activeVisit?.callStatus !== 'active') return;
+      const languageCode = $('langSelect').value;
+      navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(recordedChunks, { type: 'audio/webm' });
+          const fd = new FormData();
+          fd.append('audio', blob, 'turn.webm');
+          fd.append('languageCode', languageCode);
+          await fetch(`/api/turns/${targetId}/turn`, {
+            method: 'POST',
+            headers: { 'x-session-id': sessionId },
+            body: fd,
+          });
+          const peerId = activeVisit?.patientId?._id || activeVisit?.patientId;
+          notifyPeer(peerId);
+          await loadVisitDetails(targetId);
+        };
+        mediaRecorder.start();
+        $('micBtn').disabled = true;
+        $('stopMicBtn').disabled = false;
+      });
+    }
+
+    function stopMic() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      $('micBtn').disabled = false;
+      $('stopMicBtn').disabled = true;
+    }
+
+    async function saveEdit() {
+      const targetId = selectedVisitId || activeVisit?._id;
+      if (!targetId) return;
+      const res = await fetch(`/api/notes/${targetId}/edit`, {
+        method: 'PUT',
+        headers: headers(true),
+        body: JSON.stringify({
+          subjective: $('soapS').value,
+          objective: $('soapO').value,
+          assessment: $('soapA').value,
+          plan: $('soapP').value,
+        }),
+      });
+      if (res.ok) await loadVisitDetails(targetId);
+    }
+
+    async function rejectNote() {
+      const targetId = selectedVisitId || activeVisit?._id;
+      if (!targetId) return;
+      const res = await fetch(`/api/notes/${targetId}/reject`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ reason: $('rejectReasonInput').value }),
+      });
+      if (res.ok) await loadVisitDetails(targetId);
+    }
+
+    async function approveNote() {
+      const targetId = selectedVisitId || activeVisit?._id;
+      if (!targetId) return;
+      const peerId = activeVisit?.patientId?._id || activeVisit?.patientId;
+      const res = await fetch(`/api/notes/${targetId}/approve`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({
+          finalNote: {
+            subjective: $('soapS').value,
+            objective: $('soapO').value,
+            assessment: $('soapA').value,
+            plan: $('soapP').value,
+          },
+        }),
+      });
+      if (res.ok) {
+        notifyPeer(peerId);
+        await loadVisitDetails(targetId);
+      }
+    }
+
+    async function logout() {
+      await fetch('/api/auth/logout', { method: 'POST', headers: headers(false) });
+      sessionStorage.removeItem(SESSION_KEY);
+      cleanupMedia();
+      window.location.href = '/';
+    }
+
+    async function refreshState() {
+      const meRes = await fetch('/api/auth/me', { headers: headers(false) });
+      if (!meRes.ok) {
+        window.location.href = '/';
+        return;
+      }
+      const meData = await meRes.json();
+      currentUser = meData.user;
+      if (currentUser.role !== 'doctor') {
+        window.location.href = '/patient.html';
+        return;
+      }
+      $('docHeaderSub').textContent = `${currentUser.name} • Preferred Language: ${currentUser.preferredLanguage}`;
+      connectSignaling();
+
+      const pRes = await fetch('/api/auth/accounts?role=patient');
+      const pData = await pRes.json();
+      patients = pData.accounts || [];
+      const prevPatient = $('patientSelect').value;
+      $('patientSelect').innerHTML = patients
+        .map((p) => `<option value="${p._id}">${p.name} (${p.preferredLanguage})</option>`)
+        .join('');
+      if (prevPatient && patients.some((p) => String(p._id) === String(prevPatient))) {
+        $('patientSelect').value = prevPatient;
+      }
+
+      const hRes = await fetch('/api/calls/history', { headers: headers(false) });
+      const hData = await hRes.json();
+      visits = hData.visits || [];
+
+      renderPriorPatientSummary($('patientSelect').value);
+      renderMadeCalls();
+
+      const liveVisit = visits.find((v) => v.callStatus === 'active' || v.callStatus === 'ringing');
+      const targetVisitId = liveVisit?._id || selectedVisitId || visits[0]?._id || null;
+      selectedVisitId = targetVisitId;
+
+      if (targetVisitId) {
+        await loadVisitDetails(targetVisitId);
+      } else {
+        renderNoteAndSummary(null, null);
+      }
+    }
+
+    $('patientSelect').addEventListener('change', (e) => renderPriorPatientSummary(e.target.value));
+    $('callBtn').addEventListener('click', startCall);
+    $('cutCallBtn').addEventListener('click', endCall);
+    $('grantConsentBtn').addEventListener('click', () => setConsent('grant'));
+    $('revokeConsentBtn').addEventListener('click', () => setConsent('revoke'));
+    $('reconsentBtn').addEventListener('click', () => setConsent('reconsent'));
+    $('sendTurnBtn').addEventListener('click', sendTextTurn);
+    $('micBtn').addEventListener('click', startMic);
+    $('stopMicBtn').addEventListener('click', stopMic);
+    $('saveEditBtn').addEventListener('click', saveEdit);
+    $('rejectBtn').addEventListener('click', rejectNote);
+    $('approveBtn').addEventListener('click', approveNote);
+    $('logoutBtn').addEventListener('click', logout);
+
+    refreshState();
+  </script>
+</body>
+</html>

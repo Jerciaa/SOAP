@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SoapCall — Patient Portal</title>
+  <style>
+    :root {
+      --bg: #f7f8fa;
+      --card: #ffffff;
+      --text: #14181f;
+      --muted: #5c6675;
+      --border: #e2e6ec;
+      --accent: #1f5eff;
+      --accent-soft: #eef3ff;
+      --danger: #c62828;
+      --success: #1b6e3b;
+      --success-soft: #e9f8ef;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+    .nav-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      padding: 8px 13px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button.danger { background: #fff5f5; color: var(--danger); border-color: #f3c2c2; }
+    button.success { background: #eefaf2; color: var(--success); border-color: #b7e4c7; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .field { margin-bottom: 10px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    select, input {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 13px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .pill {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .pill.approved {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+    .summary-box, .sub-box {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      background: #fafbfd;
+      font-size: 13px;
+    }
+    .sub-box { max-height: 200px; overflow-y: auto; }
+    .sub-line { padding: 6px 0; border-bottom: 1px solid #eef1f5; }
+    .sub-line:last-child { border-bottom: none; }
+    .history-item {
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      margin-bottom: 8px;
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .muted { color: var(--muted); font-size: 13px; }
+    .hidden { display: none; }
+    audio { width: 100%; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Patient Portal</h1>
+        <div id="patHeaderSub" class="muted">Loading session...</div>
+      </div>
+      <div class="nav-row">
+        <button id="logoutBtn" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>Incoming &amp; Active Call</h2>
+        <div id="callStatusText" class="muted" style="margin-bottom: 10px;">Waiting for call...</div>
+        <div class="row">
+          <button id="acceptCallBtn" type="button" class="success" disabled>Accept Call</button>
+          <button id="declineCallBtn" type="button" class="danger" disabled>Decline Call</button>
+          <button id="cutCallBtn" type="button" class="danger" disabled>Cut Call</button>
+        </div>
+        <audio id="remoteAudio" autoplay controls></audio>
+
+        <div id="inCallAmenities" class="hidden" style="margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);">
+          <div class="row">
+            <span id="consentBadge" class="pill">Consent: pending</span>
+            <span id="analysisBadge" class="pill">Analysis: off</span>
+          </div>
+          <div class="row">
+            <button id="grantConsentBtn" type="button" class="success">Consent</button>
+            <button id="revokeConsentBtn" type="button" class="danger">Revoke Consent</button>
+            <button id="reconsentBtn" type="button" class="primary">Re-Consent</button>
+          </div>
+
+          <div class="field">
+            <label for="langSelect">Language / Code-Switch Mode</label>
+            <select id="langSelect">
+              <option value="unknown">Auto / Multi-Language Code-Mix (Tanglish, Tamil+Hindi, Hinglish, etc.)</option>
+              <option value="ta-IN">Tamil / Tanglish (ta-IN)</option>
+              <option value="hi-IN">Hindi / Hinglish (hi-IN)</option>
+              <option value="en-IN">English (en-IN)</option>
+              <option value="te-IN">Telugu (te-IN)</option>
+              <option value="kn-IN">Kannada (kn-IN)</option>
+              <option value="ml-IN">Malayalam (ml-IN)</option>
+              <option value="bn-IN">Bengali (bn-IN)</option>
+              <option value="mr-IN">Marathi (mr-IN)</option>
+              <option value="gu-IN">Gujarati (gu-IN)</option>
+              <option value="pa-IN">Punjabi (pa-IN)</option>
+              <option value="od-IN">Odia (od-IN)</option>
+            </select>
+          </div>
+
+          <div class="row">
+            <button id="micBtn" type="button">Send Voice Turn</button>
+            <button id="stopMicBtn" type="button" disabled>Stop Mic</button>
+          </div>
+
+          <div class="field">
+            <label for="fallbackTextInput">Fallback Speech / Transcript Turn</label>
+            <input id="fallbackTextInput" placeholder="Speak or type in Tanglish, Tamil+Hindi, Hinglish..." />
+          </div>
+          <button id="sendTurnBtn" type="button">Send Turn</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Doctor Subtitles (Translated to Your Language)</h2>
+        <div id="subtitlesBox" class="sub-box"><div class="muted">No subtitles yet</div></div>
+      </section>
+    </div>
+
+    <div class="grid" style="margin-top: 16px;">
+      <section class="card">
+        <h2>Previous Consultation Summary</h2>
+        <div id="previousSummaryBox" class="summary-box">No approved consultation summary yet.</div>
+      </section>
+
+      <section class="card">
+        <h2>Next Appointment &amp; Care Plan</h2>
+        <div id="nextAppointmentBox" class="summary-box">No follow-up or next appointment details from approved SOAP notes yet.</div>
+      </section>
+    </div>
+
+    <section class="card" style="margin-top: 16px;">
+      <h2>Past Calls</h2>
+      <div id="pastCallsList"><div class="muted">No calls yet.</div></div>
+    </section>
+  </div>
+
+  <script>
+    const SESSION_KEY = 'soapcall_session_id';
+    const sessionId = sessionStorage.getItem(SESSION_KEY) || '';
+    if (!sessionId) window.location.href = '/';
+
+    let currentUser = null;
+    let visits = [];
+    let activeVisit = null;
+    let ws = null;
+    let pc = null;
+    let localStream = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+
+    const $ = (id) => document.getElementById(id);
+
+    function headers(isJson = true) {
+      const h = { 'x-session-id': sessionId };
+      if (isJson) h['Content-Type'] = 'application/json';
+      return h;
+    }
+
+    function extractNextAppointment(note) {
+      const planText = note?.finalNote?.plan || note?.soapDraft?.plan || '';
+      if (!planText) return 'Follow-up details will appear once your doctor approves the SOAP note.';
+      const sentences = planText
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const apptMatches = sentences.filter((s) =>
+        /(follow[- ]?up|appointment|visit|return|days?|weeks?|schedule|review|check)/i.test(s)
+      );
+      return apptMatches.length ? apptMatches.join(' ') : planText;
+    }
+
+    function renderSubtitles(visit) {
+      const turns = visit?.subtitles || [];
+      const docTurns = turns.filter((t) => t.speakerRole === 'doctor');
+      if (!docTurns.length) {
+        $('subtitlesBox').innerHTML = '<div class="muted">No doctor subtitles yet</div>';
+        return;
+      }
+      $('subtitlesBox').innerHTML = docTurns
+        .map((t) => `<div class="sub-line"><strong>Doctor (${t.subtitleLanguage}):</strong> ${t.subtitleText}</div>`)
+        .join('');
+    }
+
+    async function loadApprovedSummaryAndAppointment(allVisits) {
+      const approvedCandidates = allVisits.filter((v) => v.callStatus === 'ended' || v.callStatus === 'active');
+      for (const v of approvedCandidates) {
+        const res = await fetch(`/api/calls/${v._id}`, { headers: headers(false) });
+        if (!res.ok) continue;
+        const data = await res.json();
+        const note = data.note;
+        if (note && note.status === 'approved') {
+          const summaryText =
+            note.patientSummary?.spokenSummary ||
+            [note.finalNote?.subjective, note.finalNote?.assessment, note.finalNote?.plan].filter(Boolean).join(' • ') ||
+            'Consultation approved.';
+          $('previousSummaryBox').innerHTML = `
+            <span class="pill approved">Approved</span>
+            <div style="margin-top: 8px;">${summaryText}</div>
+          `;
+          $('nextAppointmentBox').innerHTML = `
+            <div><strong>Derived from Approved SOAP Plan:</strong></div>
+            <div style="margin-top: 6px;">${extractNextAppointment(note)}</div>
+          `;
+          return;
+        }
+      }
+      $('previousSummaryBox').textContent = 'No approved consultation summary yet.';
+      $('nextAppointmentBox').textContent = 'No follow-up or next appointment details from approved SOAP notes yet.';
+    }
+
+    function connectSignaling() {
+      if (!currentUser || ws) return;
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      ws = new WebSocket(`${proto}://${location.host}`);
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'register', userId: currentUser._id }));
+      };
+      ws.onmessage = async (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'sync') {
+          await refreshState();
+        } else if (msg.type === 'webrtc-offer' && pc) {
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.offer));
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          ws.send(JSON.stringify({ type: 'webrtc-answer', targetUserId: msg.fromUserId, answer }));
+        } else if (msg.type === 'webrtc-answer' && pc) {
+          await pc.setRemoteDescription(new RTCSessionDescription(msg.answer));
+        } else if (msg.type === 'webrtc-ice' && pc && msg.candidate) {
+          await pc.addIceCandidate(new RTCIceCandidate(msg.candidate));
+        }
+      };
+    }
+
+    function notifyPeer(targetUserId) {
+      if (ws && ws.readyState === WebSocket.OPEN && targetUserId) {
+        ws.send(JSON.stringify({ type: 'sync', targetUserId }));
+      }
+    }
+
+    async function setupWebRTC(peerUserId, isCaller) {
+      if (pc || !peerUserId) return;
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
+      pc.ontrack = (e) => {
+        $('remoteAudio').srcObject = e.streams[0];
+      };
+      pc.onicecandidate = (e) => {
+        if (e.candidate && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'webrtc-ice', targetUserId: peerUserId, candidate: e.candidate }));
+        }
+      };
+      if (isCaller) {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        ws.send(JSON.stringify({ type: 'webrtc-offer', targetUserId: peerUserId, offer }));
+      }
+    }
+
+    function cleanupMedia() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      if (localStream) localStream.getTracks().forEach((t) => t.stop());
+      if (pc) pc.close();
+      mediaRecorder = null;
+      localStream = null;
+      pc = null;
+      $('remoteAudio').srcObject = null;
+    }
+
+    async function respondCall(decision) {
+      if (!activeVisit) return;
+      const res = await fetch(`/api/calls/${activeVisit._id}/respond`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ decision }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Response failed');
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      notifyPeer(docId);
+      if (decision === 'accept') {
+        await setupWebRTC(docId, false);
+      } else {
+        cleanupMedia();
+      }
+      await refreshState();
+    }
+
+    async function endCall() {
+      if (!activeVisit) return;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      await fetch(`/api/calls/${activeVisit._id}/end`, { method: 'POST', headers: headers(false) });
+      cleanupMedia();
+      notifyPeer(docId);
+      await refreshState();
+    }
+
+    async function setConsent(action) {
+      if (!activeVisit) return;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      const res = await fetch(`/api/consent/${activeVisit._id}`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Consent failed');
+      notifyPeer(docId);
+      await refreshState();
+    }
+
+    async function sendTextTurn() {
+      if (!activeVisit) return;
+      const fallbackText = $('fallbackTextInput').value.trim();
+      if (!fallbackText) return;
+      const languageCode = $('langSelect').value;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+      const res = await fetch(`/api/turns/${activeVisit._id}/turn`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ fallbackText, languageCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Turn failed');
+      $('fallbackTextInput').value = '';
+      notifyPeer(docId);
+      await refreshState();
+    }
+
+    function startMic() {
+      if (!activeVisit || activeVisit.callStatus !== 'active') return;
+      const languageCode = $('langSelect').value;
+      navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) recordedChunks.push(e.data);
+        };
+        mediaRecorder.onstop = async () => {
+          stream.getTracks().forEach((t) => t.stop());
+          const blob = new Blob(recordedChunks, { type: 'audio/webm' });
+          const fd = new FormData();
+          fd.append('audio', blob, 'turn.webm');
+          fd.append('languageCode', languageCode);
+          await fetch(`/api/turns/${activeVisit._id}/turn`, {
+            method: 'POST',
+            headers: { 'x-session-id': sessionId },
+            body: fd,
+          });
+          const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
+          notifyPeer(docId);
+          await refreshState();
+        };
+        mediaRecorder.start();
+        $('micBtn').disabled = true;
+        $('stopMicBtn').disabled = false;
+      });
+    }
+
+    function stopMic() {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      $('micBtn').disabled = false;
+      $('stopMicBtn').disabled = true;
+    }
+
+    async function logout() {
+      await fetch('/api/auth/logout', { method: 'POST', headers: headers(false) });
+      sessionStorage.removeItem(SESSION_KEY);
+      cleanupMedia();
+      window.location.href = '/';
+    }
+
+    async function refreshState() {
+      const meRes = await fetch('/api/auth/me', { headers: headers(false) });
+      if (!meRes.ok) {
+        window.location.href = '/';
+        return;
+      }
+      const meData = await meRes.json();
+      currentUser = meData.user;
+      if (currentUser.role !== 'patient') {
+        window.location.href = '/doctor.html';
+        return;
+      }
+      $('patHeaderSub').textContent = `${currentUser.name} • Preferred Language: ${currentUser.preferredLanguage}`;
+      connectSignaling();
+
+      const hRes = await fetch('/api/calls/history', { headers: headers(false) });
+      const hData = await hRes.json();
+      visits = hData.visits || [];
+
+      activeVisit = visits.find((v) => v.callStatus === 'ringing' || v.callStatus === 'active') || visits[0] || null;
+      if (activeVisit) {
+        const detailRes = await fetch(`/api/calls/${activeVisit._id}`, { headers: headers(false) });
+        if (detailRes.ok) {
+          const detailData = await detailRes.json();
+          activeVisit = detailData.visit;
+        }
+      }
+
+      const isRinging = activeVisit?.callStatus === 'ringing';
+      const isActive = activeVisit?.callStatus === 'active';
+
+      $('acceptCallBtn').disabled = !isRinging;
+      $('declineCallBtn').disabled = !isRinging;
+      $('cutCallBtn').disabled = !isRinging && !isActive;
+      $('inCallAmenities').classList.toggle('hidden', !isActive);
+
+      if (isRinging) {
+        $('callStatusText').textContent = `Incoming call from ${activeVisit.doctorId?.name || 'Doctor'} (${activeVisit.visitType})`;
+      } else if (isActive) {
+        $('callStatusText').textContent = `Connected with ${activeVisit.doctorId?.name || 'Doctor'}`;
+      } else {
+        $('callStatusText').textContent = 'No incoming or active call right now.';
+      }
+
+      if (activeVisit) {
+        $('consentBadge').textContent = `Consent: ${activeVisit.consentStatus}`;
+        $('analysisBadge').textContent = `Analysis: ${activeVisit.noteAnalysisActive ? 'on' : 'off'}`;
+      }
+
+      renderSubtitles(activeVisit);
+
+      $('pastCallsList').innerHTML = visits
+        .map(
+          (v) => `<div class="history-item">
+            <div>
+              <strong>${v.doctorId?.name || 'Doctor'}</strong>
+              <div class="muted">${v.visitType}</div>
+            </div>
+            <span class="pill">${v.callStatus}</span>
+          </div>`
+        )
+        .join('') || '<div class="muted">No calls yet.</div>';
+
+      await loadApprovedSummaryAndAppointment(visits);
+    }
+
+    $('acceptCallBtn').addEventListener('click', () => respondCall('accept'));
+    $('declineCallBtn').addEventListener('click', () => respondCall('decline'));
+    $('cutCallBtn').addEventListener('click', endCall);
+    $('grantConsentBtn').addEventListener('click', () => setConsent('grant'));
+    $('revokeConsentBtn').addEventListener('click', () => setConsent('revoke'));
+    $('reconsentBtn').addEventListener('click', () => setConsent('reconsent'));
+    $('sendTurnBtn').addEventListener('click', sendTextTurn);
+    $('micBtn').addEventListener('click', startMic);
+    $('stopMicBtn').addEventListener('click', stopMic);
+    $('logoutBtn').addEventListener('click', logout);
+
+    refreshState();
+  </script>
+</body>
+</html>
