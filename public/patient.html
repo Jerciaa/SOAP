@@ -26,7 +26,7 @@
       line-height: 1.45;
     }
     .container {
-      max-width: 1120px;
+      max-width: 1140px;
       margin: 0 auto;
       padding: 20px 16px 48px;
     }
@@ -101,7 +101,7 @@
       background: #fafbfd;
       font-size: 13px;
     }
-    .sub-box { max-height: 200px; overflow-y: auto; }
+    .sub-box { max-height: 240px; overflow-y: auto; }
     .sub-line { padding: 6px 0; border-bottom: 1px solid #eef1f5; }
     .sub-line:last-child { border-bottom: none; }
     .history-item {
@@ -150,9 +150,7 @@
             <span id="rtcBadge" class="pill">Audio: idle</span>
           </div>
           <div class="row">
-            <button id="grantConsentBtn" type="button" class="success">Consent</button>
-            <button id="revokeConsentBtn" type="button" class="danger">Revoke Consent</button>
-            <button id="reconsentBtn" type="button" class="primary">Re-Consent</button>
+            <button id="consentCycleBtn" type="button" class="success">Consent</button>
           </div>
 
           <div class="field">
@@ -174,12 +172,12 @@
           </div>
 
           <div class="row">
-            <button id="micBtn" type="button">Send Voice Turn</button>
-            <button id="stopMicBtn" type="button" disabled>Stop Mic</button>
+            <button id="micBtn" type="button">Start Live Voice &amp; Subtitles</button>
+            <button id="stopMicBtn" type="button" disabled>Stop Live Voice</button>
           </div>
 
           <div class="field">
-            <label for="fallbackTextInput">Fallback Speech / Transcript Turn</label>
+            <label for="fallbackTextInput">Fallback Speech / Transcript Turn (Patient)</label>
             <input id="fallbackTextInput" placeholder="Speak or type in Tanglish, Tamil+Hindi, Hinglish..." />
           </div>
           <button id="sendTurnBtn" type="button">Send Turn</button>
@@ -187,20 +185,20 @@
       </section>
 
       <section class="card">
-        <h2>Doctor Subtitles (Translated to Your Language)</h2>
-        <div id="subtitlesBox" class="sub-box"><div class="muted">No subtitles yet</div></div>
+        <h2>Live Subtitles &amp; Complete Call Conversation Review</h2>
+        <div id="subtitlesBox" class="sub-box"><div class="muted">No spoken turns yet</div></div>
       </section>
     </div>
 
     <div class="grid" style="margin-top: 16px;">
       <section class="card">
-        <h2>Previous Consultation Summary</h2>
-        <div id="previousSummaryBox" class="summary-box">No approved consultation summary yet.</div>
+        <h2>SOAP Summary &amp; Status</h2>
+        <div id="previousSummaryBox" class="summary-box">No consultation summary yet.</div>
       </section>
 
       <section class="card">
         <h2>Next Appointment &amp; Care Plan</h2>
-        <div id="nextAppointmentBox" class="summary-box">No follow-up or next appointment details from approved SOAP notes yet.</div>
+        <div id="nextAppointmentBox" class="summary-box">No follow-up or next appointment details yet.</div>
       </section>
     </div>
 
@@ -230,8 +228,9 @@
     let peerId = null;
     let pendingIceCandidates = [];
     let localStream = null;
-    let mediaRecorder = null;
-    let recordedChunks = [];
+    let speechRec = null;
+    let liveSubtitles = [];
+    let consentShiftStage = 0;
 
     const $ = (id) => document.getElementById(id);
 
@@ -239,6 +238,44 @@
       const h = { 'x-session-id': sessionId };
       if (isJson) h['Content-Type'] = 'application/json';
       return h;
+    }
+
+    function roleLabel(role) {
+      return role === 'doctor' ? 'Doctor' : 'Patient';
+    }
+
+    function syncConsentButtonFromVisit(visit) {
+      const status = visit?.consentStatus || 'pending';
+      const btn = $('consentCycleBtn');
+      if (status === 'granted') {
+        consentShiftStage = 1;
+        btn.textContent = 'Revoke Consent';
+        btn.className = 'danger';
+      } else if (status === 'revoked') {
+        consentShiftStage = 2;
+        btn.textContent = 'Re-Consent';
+        btn.className = 'primary';
+      } else {
+        consentShiftStage = 0;
+        btn.textContent = 'Consent';
+        btn.className = 'success';
+      }
+    }
+
+    async function handleShiftingConsentClick() {
+      const actionMap = ['grant', 'revoke', 'reconsent'];
+      const action = actionMap[consentShiftStage % 3];
+      if (!activeVisit) return;
+      const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
+      const res = await fetch(`/api/consent/${activeVisit._id}`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Consent failed');
+      notifyPeer(docId);
+      await refreshState();
     }
 
     function playRemoteAudio() {
@@ -309,8 +346,20 @@
       }
     }
 
+    function stopSpeechRecognition() {
+      if (speechRec) {
+        try {
+          speechRec.onend = null;
+          speechRec.stop();
+        } catch {}
+        speechRec = null;
+      }
+      $('micBtn').disabled = false;
+      $('stopMicBtn').disabled = true;
+    }
+
     function cleanupMedia() {
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+      stopSpeechRecognition();
       if (localStream) localStream.getTracks().forEach((t) => t.stop());
       if (pc) {
         pc.ontrack = null;
@@ -318,7 +367,6 @@
         pc.onconnectionstatechange = null;
         pc.close();
       }
-      mediaRecorder = null;
       localStream = null;
       pc = null;
       peerId = null;
@@ -329,7 +377,7 @@
 
     function extractNextAppointment(note) {
       const planText = note?.finalNote?.plan || note?.soapDraft?.plan || '';
-      if (!planText) return 'Follow-up details will appear once your doctor approves the SOAP note.';
+      if (!planText) return 'Follow-up details appear once the SOAP note is generated/approved.';
       const sentences = planText
         .split(/(?<=[.!?])\s+/)
         .map((s) => s.trim())
@@ -340,43 +388,63 @@
       return apptMatches.length ? apptMatches.join(' ') : planText;
     }
 
-    function renderSubtitles(visit) {
-      const turns = visit?.subtitles || [];
-      const docTurns = turns.filter((t) => t.speakerRole === 'doctor');
-      if (!docTurns.length) {
-        $('subtitlesBox').innerHTML = '<div class="muted">No doctor subtitles yet</div>';
+    function mergeAndRenderConversationReview(visit) {
+      const dbTurns = Array.isArray(visit?.subtitles) ? visit.subtitles : [];
+      const combined = [...dbTurns, ...liveSubtitles];
+      const seen = new Set();
+      const unique = [];
+      for (const t of combined) {
+        const text = String(t.subtitleText || t.originalText || '').trim();
+        if (!text) continue;
+        const r = t.speakerRole === 'doctor' ? 'doctor' : 'patient';
+        const key = `${r}:${text}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          unique.push({ ...t, speakerRole: r, subtitleText: text });
+        }
+      }
+      if (!unique.length) {
+        $('subtitlesBox').innerHTML = '<div class="muted">No spoken turns yet</div>';
         return;
       }
-      $('subtitlesBox').innerHTML = docTurns
-        .map((t) => `<div class="sub-line"><strong>Doctor (${t.subtitleLanguage}):</strong> ${t.subtitleText}</div>`)
+      $('subtitlesBox').innerHTML = unique
+        .map(
+          (t) =>
+            `<div class="sub-line"><strong>${roleLabel(t.speakerRole)}:</strong> ${t.subtitleText} <span class="muted">(${t.subtitleLanguage || 'auto'})</span></div>`
+        )
         .join('');
     }
 
-    async function loadApprovedSummaryAndAppointment(allVisits) {
-      const approvedCandidates = allVisits.filter((v) => v.callStatus === 'ended' || v.callStatus === 'active');
-      for (const v of approvedCandidates) {
-        const res = await fetch(`/api/calls/${v._id}`, { headers: headers(false) });
-        if (!res.ok) continue;
-        const data = await res.json();
-        const note = data.note;
-        if (note && note.status === 'approved') {
-          const summaryText =
-            note.patientSummary?.spokenSummary ||
-            [note.finalNote?.subjective, note.finalNote?.assessment, note.finalNote?.plan].filter(Boolean).join(' • ') ||
-            'Consultation approved.';
-          $('previousSummaryBox').innerHTML = `
-            <span class="pill approved">Approved</span>
-            <div style="margin-top: 8px;">${summaryText}</div>
-          `;
-          $('nextAppointmentBox').innerHTML = `
-            <div><strong>Derived from Approved SOAP Plan:</strong></div>
-            <div style="margin-top: 6px;">${extractNextAppointment(note)}</div>
-          `;
-          return;
-        }
+    async function loadSummaryAndAppointment(allVisits) {
+      const candidate = allVisits.find((v) => v.callStatus === 'ended') || allVisits[0];
+      if (!candidate) {
+        $('previousSummaryBox').textContent = 'No consultation summary yet.';
+        $('nextAppointmentBox').textContent = 'No follow-up or next appointment details yet.';
+        return;
       }
-      $('previousSummaryBox').textContent = 'No approved consultation summary yet.';
-      $('nextAppointmentBox').textContent = 'No follow-up or next appointment details from approved SOAP notes yet.';
+      const res = await fetch(`/api/calls/${candidate._id}`, { headers: headers(false) });
+      if (!res.ok) return;
+      const data = await res.json();
+      const note = data.note;
+      const v = data.visit;
+
+      const noteStatus = note?.status ? note.status.toUpperCase() : 'PENDING';
+      const pillClass = note?.status === 'approved' ? 'pill approved' : 'pill';
+      const soap = note?.finalNote?.subjective || note?.finalNote?.plan ? note.finalNote : note?.soapDraft;
+      const summaryText =
+        note?.patientSummary?.spokenSummary ||
+        [soap?.subjective, soap?.assessment, soap?.plan].filter(Boolean).join(' • ') ||
+        v.summary ||
+        (v.callStatus === 'ended' ? 'Call ended. SOAP summary ready.' : 'Call in progress.');
+
+      $('previousSummaryBox').innerHTML = `
+        <span class="${pillClass}">Call: ${v.callStatus} • SOAP: ${noteStatus}</span>
+        <div style="margin-top: 8px;">${summaryText}</div>
+      `;
+      $('nextAppointmentBox').innerHTML = `
+        <div><strong>Care Plan &amp; Next Step:</strong></div>
+        <div style="margin-top: 6px;">${extractNextAppointment(note)}</div>
+      `;
     }
 
     function connectSignaling() {
@@ -390,6 +458,9 @@
         const msg = JSON.parse(ev.data);
         if (msg.type === 'sync') {
           await refreshState();
+        } else if (msg.type === 'live-subtitle' && msg.subtitle) {
+          liveSubtitles.push(msg.subtitle);
+          mergeAndRenderConversationReview(activeVisit);
         } else if (msg.type === 'webrtc-offer') {
           const conn = await ensurePeerConnection(msg.fromUserId);
           await conn.setRemoteDescription(new RTCSessionDescription(msg.offer));
@@ -413,8 +484,11 @@
     }
 
     function notifyPeer(targetUserId) {
-      if (ws && ws.readyState === WebSocket.OPEN && targetUserId) {
-        ws.send(JSON.stringify({ type: 'sync', targetUserId: String(targetUserId) }));
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: 'sync',
+          targetUserId: targetUserId ? String(targetUserId) : null,
+        }));
       }
     }
 
@@ -422,6 +496,7 @@
       if (!activeVisit) return;
       const docId = activeVisit.doctorId?._id || activeVisit.doctorId;
       if (decision === 'accept') {
+        liveSubtitles = [];
         $('remoteAudio').play().catch(() => {});
         await ensurePeerConnection(docId);
       }
@@ -442,78 +517,93 @@
     async function endCall() {
       if (!activeVisit) return;
       const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
-      await fetch(`/api/calls/${activeVisit._id}/end`, { method: 'POST', headers: headers(false) });
       cleanupMedia();
+      await fetch(`/api/calls/${activeVisit._id}/end`, {
+        method: 'POST',
+        headers: headers(true),
+        body: JSON.stringify({ subtitles: liveSubtitles }),
+      });
       notifyPeer(docId);
       await refreshState();
     }
 
-    async function setConsent(action) {
+    async function recordSubtitleTurn(text, languageCode) {
       if (!activeVisit) return;
+      const cleanText = String(text || '').trim();
+      if (!cleanText) return;
       const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
-      const res = await fetch(`/api/consent/${activeVisit._id}`, {
+
+      const subItem = {
+        speakerRole: 'patient',
+        subtitleLanguage: languageCode || 'unknown',
+        subtitleText: cleanText,
+        originalText: cleanText,
+        at: new Date().toISOString(),
+      };
+      liveSubtitles.push(subItem);
+      mergeAndRenderConversationReview(activeVisit);
+
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: 'live-subtitle',
+          targetUserId: docId ? String(docId) : null,
+          subtitle: subItem,
+        }));
+      }
+
+      await fetch(`/api/turns/${activeVisit._id}/turn`, {
         method: 'POST',
         headers: headers(true),
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ fallbackText: cleanText, languageCode }),
       });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || 'Consent failed');
       notifyPeer(docId);
       await refreshState();
     }
 
     async function sendTextTurn() {
-      if (!activeVisit) return;
       const fallbackText = $('fallbackTextInput').value.trim();
       if (!fallbackText) return;
       const languageCode = $('langSelect').value;
-      const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
-      const res = await fetch(`/api/turns/${activeVisit._id}/turn`, {
-        method: 'POST',
-        headers: headers(true),
-        body: JSON.stringify({ fallbackText, languageCode }),
-      });
-      const data = await res.json();
-      if (!res.ok) return alert(data.error || 'Turn failed');
       $('fallbackTextInput').value = '';
-      notifyPeer(docId);
-      await refreshState();
+      await recordSubtitleTurn(fallbackText, languageCode);
     }
 
     function startMic() {
       if (!activeVisit || activeVisit.callStatus !== 'active') return;
       const languageCode = $('langSelect').value;
-      navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-        recordedChunks = [];
-        mediaRecorder = new MediaRecorder(stream);
-        mediaRecorder.ondataavailable = (e) => {
-          if (e.data.size > 0) recordedChunks.push(e.data);
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+      $('micBtn').disabled = true;
+      $('stopMicBtn').disabled = false;
+
+      if (SpeechRecognition) {
+        speechRec = new SpeechRecognition();
+        speechRec.continuous = true;
+        speechRec.interimResults = false;
+        if (languageCode && languageCode !== 'unknown') {
+          speechRec.lang = languageCode;
+        }
+        speechRec.onresult = async (event) => {
+          const lastIdx = event.results.length - 1;
+          const transcript = event.results[lastIdx]?.[0]?.transcript || '';
+          if (transcript.trim()) {
+            await recordSubtitleTurn(transcript.trim(), languageCode);
+          }
         };
-        mediaRecorder.onstop = async () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(recordedChunks, { type: 'audio/webm' });
-          const fd = new FormData();
-          fd.append('audio', blob, 'turn.webm');
-          fd.append('languageCode', languageCode);
-          await fetch(`/api/turns/${activeVisit._id}/turn`, {
-            method: 'POST',
-            headers: { 'x-session-id': sessionId },
-            body: fd,
-          });
-          const docId = activeVisit.doctorId?._id || activeVisit.doctorId || peerId;
-          notifyPeer(docId);
-          await refreshState();
+        speechRec.onend = () => {
+          if (!$('stopMicBtn').disabled) {
+            try { speechRec.start(); } catch {}
+          }
         };
-        mediaRecorder.start();
-        $('micBtn').disabled = true;
-        $('stopMicBtn').disabled = false;
-      });
+        try { speechRec.start(); } catch {}
+      }
     }
 
     function stopMic() {
-      if (mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
-      $('micBtn').disabled = false;
-      $('stopMicBtn').disabled = true;
+      if (speechRec && typeof speechRec.stop === 'function') {
+        try { speechRec.stop(); } catch {}
+      }
+      stopSpeechRecognition();
     }
 
     async function logout() {
@@ -570,13 +660,14 @@
       if (activeVisit) {
         $('consentBadge').textContent = `Consent: ${activeVisit.consentStatus}`;
         $('analysisBadge').textContent = `Analysis: ${activeVisit.noteAnalysisActive ? 'on' : 'off'}`;
+        syncConsentButtonFromVisit(activeVisit);
       }
 
       if (!isRinging && !isActive && pc) {
         cleanupMedia();
       }
 
-      renderSubtitles(activeVisit);
+      mergeAndRenderConversationReview(activeVisit);
 
       $('pastCallsList').innerHTML = visits
         .map(
@@ -590,15 +681,13 @@
         )
         .join('') || '<div class="muted">No calls yet.</div>';
 
-      await loadApprovedSummaryAndAppointment(visits);
+      await loadSummaryAndAppointment(visits);
     }
 
     $('acceptCallBtn').addEventListener('click', () => respondCall('accept'));
     $('declineCallBtn').addEventListener('click', () => respondCall('decline'));
     $('cutCallBtn').addEventListener('click', endCall);
-    $('grantConsentBtn').addEventListener('click', () => setConsent('grant'));
-    $('revokeConsentBtn').addEventListener('click', () => setConsent('revoke'));
-    $('reconsentBtn').addEventListener('click', () => setConsent('reconsent'));
+    $('consentCycleBtn').addEventListener('click', handleShiftingConsentClick);
     $('sendTurnBtn').addEventListener('click', sendTextTurn);
     $('micBtn').addEventListener('click', startMic);
     $('stopMicBtn').addEventListener('click', stopMic);

@@ -6,7 +6,7 @@ const connectDB = require('./config/db');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '25mb' }));
 app.use(express.static('public'));
 
 app.get('/health', (req, res) => {
@@ -29,10 +29,20 @@ app.get('/', (req, res) => res.sendFile('index.html', { root: 'public' }));
 app.get('/doctor', (req, res) => res.sendFile('doctor.html', { root: 'public' }));
 app.get('/patient', (req, res) => res.sendFile('patient.html', { root: 'public' }));
 app.get('/audit', (req, res) => res.sendFile('audit.html', { root: 'public' }));
+app.get('/review', (req, res) => res.sendFile('review.html', { root: 'public' }));
 
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 const socketsByUser = new Map();
+
+function broadcastAll(payload) {
+  const raw = JSON.stringify(payload);
+  for (const [, clientWs] of socketsByUser.entries()) {
+    if (clientWs && clientWs.readyState === WebSocket.OPEN) {
+      clientWs.send(raw);
+    }
+  }
+}
 
 wss.on('connection', (ws) => {
   let boundUserId = null;
@@ -51,6 +61,11 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'sync' && !msg.targetUserId) {
+      broadcastAll({ ...msg, fromUserId: boundUserId || null });
+      return;
+    }
+
     if (msg.targetUserId) {
       const targetWs = socketsByUser.get(String(msg.targetUserId));
       if (targetWs && targetWs.readyState === WebSocket.OPEN) {
@@ -60,6 +75,12 @@ wss.on('connection', (ws) => {
             fromUserId: boundUserId || msg.fromUserId || null,
           })
         );
+      }
+      if (msg.type === 'sync' || msg.type === 'live-subtitle') {
+        broadcastAll({
+          ...msg,
+          fromUserId: boundUserId || msg.fromUserId || null,
+        });
       }
     }
   });
